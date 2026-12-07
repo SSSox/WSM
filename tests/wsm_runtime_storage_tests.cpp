@@ -37,6 +37,24 @@ int main() {
     if (wsm::runtime::select_runtime_storage(other_root, base / "refused", error)) return 5;
     if (!fs::exists(other_root / "runtime/reims-ctl/vms/existing.qcow2")) return 6;
     if (wsm::runtime::select_runtime_storage(base / "unsafe", base / "unsafe/cache/tmp/child", error)) return 7;
+    // A folder left over from an earlier attempt, with only WSM's empty subfolders, is reusable.
+    using wsm::runtime::storage_destination;
+    if (storage_destination(base / "x") != base / "x" / "WSM-Runtime" ||
+        storage_destination(base / "wsm-runtime") != base / "wsm-runtime") return 20;
+    const auto again_root = base / "again-app", leftover = base / "WSM-Runtime";
+    for (auto name : {"vms", "installers", "tmp"}) fs::create_directories(leftover / name);
+    if (!wsm::runtime::select_runtime_storage(again_root, leftover, error)) { std::cerr << error; return 21; }
+    // Reselecting it after one link went missing must keep the folders the links point to.
+    if (!RemoveDirectoryW((again_root / "cache/tmp").c_str())) return 22;
+    if (!wsm::runtime::select_runtime_storage(again_root, leftover, error)) { std::cerr << error; return 23; }
+    for (auto name : {"vms", "installers", "tmp"}) if (!fs::is_directory(leftover / name)) return 24;
+    for (auto suffix : {"runtime/reims-ctl/vms", "runtime/reims-ctl/installers", "cache/tmp"})
+        if (!RemoveDirectoryW((again_root / suffix).c_str())) return 25;
+    std::ofstream(leftover / "vms/disk.qcow2") << "keep";
+    if (wsm::runtime::select_runtime_storage(base / "third-app", leftover, error)) return 26;
+    fs::create_directories(base / "other-content/photos");
+    if (wsm::runtime::select_runtime_storage(base / "third-app", base / "other-content", error)) return 27;
+    if (!fs::exists(leftover / "vms/disk.qcow2") || !fs::exists(base / "other-content/photos")) return 28;
     // Exercise a genuinely different volume, rather than only two folders on the same drive.
     for (auto drive : {"D:\\", "E:\\"}) {
         std::error_code ec;

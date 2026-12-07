@@ -1168,7 +1168,7 @@ int main() {
                         const auto selected = pick_storage_folder();
                         if (selected.empty()) {
                             reply = http_response(200, "OK", "{\"ok\":false,\"cancelled\":true}");
-                        } else if (wsm::runtime::select_runtime_storage(root, std::filesystem::u8path(selected) / "WSM-Runtime", failure)) {
+                        } else if (wsm::runtime::select_runtime_storage(root, wsm::runtime::storage_destination(std::filesystem::u8path(selected)), failure)) {
                             reply = http_response(200, "OK", "{\"ok\":true}");
                         }
                     } catch (...) {

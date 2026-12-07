@@ -52,12 +52,24 @@ std::wstring folded(const fs::path& path) {
     std::transform(value.begin(), value.end(), value.begin(), [](wchar_t c) { return static_cast<wchar_t>(std::towlower(c)); });
     return value;
 }
+// Empty, or holding nothing but the empty folders an earlier choice left behind.
+bool free_for_runtime(const fs::path& target) {
+    for (const auto& entry : fs::directory_iterator(target)) {
+        const auto name = folded(entry.path()).substr(folded(target).size() + 1);
+        if ((name != L"vms" && name != L"installers" && name != L"tmp") || !empty_plain_directory(entry.path())) return false;
+    }
+    return true;
+}
 }
 
 fs::path runtime_storage_path(const fs::path& root) {
     std::ifstream f(root / "runtime/config/storage-path.txt", std::ios::binary);
     std::string value; std::getline(f, value);
     return value.empty() ? root / "runtime/reims-ctl" : fs::u8path(value);
+}
+
+fs::path storage_destination(const fs::path& selected) {
+    return _wcsicmp(selected.filename().c_str(), L"WSM-Runtime") == 0 ? selected : selected / "WSM-Runtime";
 }
 
 bool select_runtime_storage(const fs::path& root, const fs::path& destination, std::string& error) {
@@ -83,7 +95,7 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
         }
         if (replaced[0] && replaced[1] && replaced[2] && folded(target) == folded(previous)) return true;
         fs::create_directories(target);
-        if (!fs::is_empty(target)) { error = "Choose an empty folder for the new runtime."; return false; }
+        if (!free_for_runtime(target)) { error = "Choose an empty folder for the new runtime."; return false; }
         const auto space = fs::space(target);
         if (space.available < 59700000000ull) { error = "The selected drive needs about 59.7 GB of free space."; return false; }
         for (size_t i = 0; i < 3; ++i) {
@@ -101,7 +113,7 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
         out << '\n'; out.close();
         if (!out) throw std::runtime_error("config");
         // Drop the earlier choice's folders; RemoveDirectory leaves anything that isn't empty.
-        if (replaced[0] || replaced[1] || replaced[2]) {
+        if ((replaced[0] || replaced[1] || replaced[2]) && folded(previous) != folded(target)) {
             for (const char* name : names) RemoveDirectoryW((previous / name).c_str());
             RemoveDirectoryW(previous.c_str());
         }
