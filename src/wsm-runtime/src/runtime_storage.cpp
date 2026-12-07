@@ -107,11 +107,15 @@ bool select_runtime_storage(const fs::path& root, const fs::path& destination, s
             if (!junction(sources[i], target / names[i])) throw std::runtime_error("junction");
         }
         fs::create_directories(root / "runtime/config");
-        std::ofstream out(root / "runtime/config/storage-path.txt", std::ios::binary);
+        // Write beside the setting and swap it in, so a failed write keeps the earlier one.
+        const auto setting = root / "runtime/config/storage-path.txt";
+        const auto pending = root / "runtime/config/storage-path.txt.tmp";
+        std::ofstream out(pending, std::ios::binary);
         const auto utf8 = target.u8string();
         out.write(reinterpret_cast<const char*>(utf8.data()), static_cast<std::streamsize>(utf8.size()));
         out << '\n'; out.close();
-        if (!out) throw std::runtime_error("config");
+        if (!out || !MoveFileExW(pending.c_str(), setting.c_str(), MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH))
+            throw std::runtime_error("config");
         // Drop the earlier choice's folders; RemoveDirectory leaves anything that isn't empty.
         if ((replaced[0] || replaced[1] || replaced[2]) && folded(previous) != folded(target)) {
             for (const char* name : names) RemoveDirectoryW((previous / name).c_str());

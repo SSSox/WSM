@@ -37,6 +37,16 @@ int main() {
     if (wsm::runtime::select_runtime_storage(other_root, base / "refused", error)) return 5;
     if (!fs::exists(other_root / "runtime/reims-ctl/vms/existing.qcow2")) return 6;
     if (wsm::runtime::select_runtime_storage(base / "unsafe", base / "unsafe/cache/tmp/child", error)) return 7;
+    // A failed write of the setting keeps the earlier one and its links.
+    const auto keep_root = base / "keep-app", kept = base / "kept", refused_choice = base / "unwritable";
+    if (!wsm::runtime::select_runtime_storage(keep_root, kept, error)) return 29;
+    const auto blocker = keep_root / "runtime/config/storage-path.txt.tmp";
+    fs::create_directories(blocker);
+    if (wsm::runtime::select_runtime_storage(keep_root, refused_choice, error)) return 30;
+    std::ofstream(keep_root / "runtime/reims-ctl/vms/still-here.txt") << "still";
+    if (wsm::runtime::runtime_storage_path(keep_root) != kept || !fs::exists(kept / "vms/still-here.txt")) return 31;
+    for (auto suffix : {"runtime/reims-ctl/vms", "runtime/reims-ctl/installers", "cache/tmp"})
+        if (!RemoveDirectoryW((keep_root / suffix).c_str())) return 32;
     // A folder left over from an earlier attempt, with only WSM's empty subfolders, is reusable.
     using wsm::runtime::storage_destination;
     if (storage_destination(base / "x") != base / "x" / "WSM-Runtime" ||
