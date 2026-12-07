@@ -15,6 +15,15 @@ int main() {
         std::cerr << error << '\n'; return 1;
     }
     const auto vms = root / "runtime/reims-ctl/vms";
+    // Changing the choice before anything is downloaded: same folder, another one, and back.
+    const auto second = base / "second choice";
+    if (!wsm::runtime::select_runtime_storage(root, target, error)) return 15;
+    if (!wsm::runtime::select_runtime_storage(root, second, error)) { std::cerr << error; return 16; }
+    std::ofstream(vms / "probe.txt") << "probe";
+    if (!fs::exists(second / "vms/probe.txt") || fs::exists(target) || wsm::runtime::runtime_storage_path(root) != second) return 17;
+    if (wsm::runtime::select_runtime_storage(root, target, error)) return 18;
+    fs::remove(vms / "probe.txt");
+    if (!wsm::runtime::select_runtime_storage(root, target, error) || fs::exists(second)) return 19;
     std::ofstream(vms / "disk-test.txt") << "preserve";
     std::ofstream(root / "runtime/reims-ctl/installers/download-test.txt") << "download";
     std::ofstream(root / "cache/tmp/temporary-test.txt") << "temporary";
