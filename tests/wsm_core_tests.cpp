@@ -27,6 +27,18 @@
     } \
 } while (0)
 
+// True when this executable's import table names the DLL (case-insensitive).
+static bool imports_dll(const char* dll) {
+    auto* base = reinterpret_cast<const BYTE*>(GetModuleHandleW(nullptr));
+    auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(base);
+    auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(base + dos->e_lfanew);
+    const auto& dir = nt->OptionalHeader.DataDirectory[IMAGE_DIRECTORY_ENTRY_IMPORT];
+    if (!dir.VirtualAddress) return false;
+    for (auto* d = reinterpret_cast<const IMAGE_IMPORT_DESCRIPTOR*>(base + dir.VirtualAddress); d->Name; ++d)
+        if (_stricmp(reinterpret_cast<const char*>(base + d->Name), dll) == 0) return true;
+    return false;
+}
+
 int main() {
     std::cout << std::unitbuf;
     std::cout << "[test] 1. Protocol header validation...\n";
@@ -39,6 +51,8 @@ int main() {
     WSM_CHECK(!wsm::proto::validate_header(hdr));
 
     std::cout << "[test] 2. WHPX live partition verification...\n";
+    // An x64 build on Windows on ARM (ARM64-only WinHvPlatform.dll) failed to start with 0xc000007b (#201).
+    WSM_CHECK(!imports_dll("WinHvPlatform.dll"));
     auto whpx = wsm::core::probe_whpx(true);
     WSM_CHECK(whpx.dll_present);
     WSM_CHECK(whpx.hypervisor_present);

@@ -7,9 +7,9 @@
 
 #include <cstring>
 #include <sstream>
+#include <type_traits>
 #include <vector>
 
-#pragma comment(lib, "WinHvPlatform.lib")
 #pragma comment(lib, "dxgi.lib")
 
 namespace wsm::core {
@@ -137,14 +137,38 @@ std::string read_os_version() {
 WhpxCapabilities probe_whpx(bool verify_partition_lifecycle) {
     WhpxCapabilities caps{};
 
-    HMODULE hWhp = LoadLibraryW(L"WinHvPlatform.dll");
+    // WinHvPlatform.dll is resolved at run time, never imported: an x64 process on Windows on ARM
+    // (where the DLL is ARM64-only) or a PC without the Hypervisor Platform feature must still start.
+    HMODULE hWhp = LoadLibraryExW(L"WinHvPlatform.dll", nullptr, LOAD_LIBRARY_SEARCH_SYSTEM32);
     if (!hWhp) {
         caps.error_detail = "WinHvPlatform.dll not found. Enable Windows Hypervisor Platform.";
         caps.failed_step = "dll";
         return caps;
     }
+    struct LibraryGuard { HMODULE h; ~LibraryGuard() { FreeLibrary(h); } } guard{hWhp};
+    auto resolve = [hWhp](auto& fn, const char* name) {
+        fn = reinterpret_cast<std::remove_reference_t<decltype(fn)>>(GetProcAddress(hWhp, name));
+        return fn != nullptr;
+    };
+    decltype(&::WHvGetCapability) WHvGetCapability = nullptr;
+    decltype(&::WHvCreatePartition) WHvCreatePartition = nullptr;
+    decltype(&::WHvSetPartitionProperty) WHvSetPartitionProperty = nullptr;
+    decltype(&::WHvSetupPartition) WHvSetupPartition = nullptr;
+    decltype(&::WHvCreateVirtualProcessor) WHvCreateVirtualProcessor = nullptr;
+    decltype(&::WHvDeleteVirtualProcessor) WHvDeleteVirtualProcessor = nullptr;
+    decltype(&::WHvDeletePartition) WHvDeletePartition = nullptr;
+    if (!resolve(WHvGetCapability, "WHvGetCapability") ||
+        !resolve(WHvCreatePartition, "WHvCreatePartition") ||
+        !resolve(WHvSetPartitionProperty, "WHvSetPartitionProperty") ||
+        !resolve(WHvSetupPartition, "WHvSetupPartition") ||
+        !resolve(WHvCreateVirtualProcessor, "WHvCreateVirtualProcessor") ||
+        !resolve(WHvDeleteVirtualProcessor, "WHvDeleteVirtualProcessor") ||
+        !resolve(WHvDeletePartition, "WHvDeletePartition")) {
+        caps.error_detail = "WinHvPlatform.dll is missing required functions. Install the latest Windows updates.";
+        caps.failed_step = "dll";
+        return caps;
+    }
     caps.dll_present = true;
-    FreeLibrary(hWhp);
 
     WHV_CAPABILITY cap{};
     UINT32 written = 0;
