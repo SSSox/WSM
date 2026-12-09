@@ -331,7 +331,7 @@ uint64_t Provisioner::disk_bytes() const {
 
 bool Provisioner::screen_dump(std::vector<uint8_t>& rgb, int& w, int& h) const {
     std::string ppm = root_ + "\\cache\\tmp\\prov_screen.ppm", err;
-    fs::create_directories(root_ + "\\cache\\tmp");
+    if (std::string error; !ensure_runtime_directory(root_ + "\\cache\\tmp", error)) return false;
     if (!wsm::core::QmpUnixClient(vm_dir_ + "\\qmp.sock").capture_screendump_ppm(ppm, err)) return false;
     std::ifstream f(ppm, std::ios::binary);
     std::string magic; int maxv = 0;

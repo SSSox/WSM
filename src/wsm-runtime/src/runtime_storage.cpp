@@ -53,6 +53,31 @@ fs::path runtime_storage_path(const fs::path& root) {
     return value.empty() ? root / "runtime/reims-ctl" : fs::u8path(value);
 }
 
+bool ensure_runtime_directory(const fs::path& dir, std::string& error) noexcept {
+    const auto utf8 = [](const fs::path& p) { const auto u = p.u8string(); return std::string(u.begin(), u.end()); };
+    try {
+        std::error_code ec;
+        if (fs::create_directories(dir, ec) || (!ec && fs::is_directory(dir, ec))) return true;
+        // A storage junction left pointing at a folder that no longer exists: recreate that folder
+        // where the user chose to keep it, rather than silently moving the data back to this drive.
+        const DWORD attrs = GetFileAttributesW(dir.c_str());
+        if (attrs != INVALID_FILE_ATTRIBUTES && (attrs & FILE_ATTRIBUTE_REPARSE_POINT)) {
+            std::error_code link_ec, target_ec;
+            const fs::path target = fs::read_symlink(dir, link_ec);
+            if (!link_ec && !target.empty() && (fs::create_directories(target, target_ec), !target_ec) &&
+                fs::is_directory(dir, target_ec))
+                return true;
+            error = "The runtime storage folder " + utf8(link_ec ? dir : target) +
+                    " is not available. Reconnect its drive, or choose the storage location again.";
+            return false;
+        }
+        error = "WSM could not create " + utf8(dir) + ": " + ec.message();
+    } catch (...) {
+        error = "WSM could not create a runtime folder.";
+    }
+    return false;
+}
+
 bool select_runtime_storage(const fs::path& root, const fs::path& destination, std::string& error) {
     std::vector<fs::path> created_links;
     try {

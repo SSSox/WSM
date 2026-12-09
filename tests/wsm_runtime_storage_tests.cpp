@@ -28,6 +28,22 @@ int main() {
     if (wsm::runtime::select_runtime_storage(other_root, base / "refused", error)) return 5;
     if (!fs::exists(other_root / "runtime/reims-ctl/vms/existing.qcow2")) return 6;
     if (wsm::runtime::select_runtime_storage(base / "unsafe", base / "unsafe/cache/tmp/child", error)) return 7;
+    // #148: a storage junction whose folder is gone used to make wsmd throw at start.
+    fs::remove_all(target / "tmp");
+    if (!wsm::runtime::ensure_runtime_directory(root / "cache/tmp", error) || !fs::is_directory(target / "tmp")) return 15;
+    // A junction whose folder can't be recreated (here a file blocks it, as a vanished drive would)
+    // reports an error instead of throwing.
+    {
+        const auto dangling = base / "dangling";
+        fs::create_directories(dangling / "cache");
+        const std::wstring cmd = L"cmd /c mklink /J \"" + (dangling / "cache/tmp").make_preferred().wstring() + L"\" \"" +
+                                 (base / "blocker/tmp").make_preferred().wstring() + L"\" >nul";
+        if (_wsystem(cmd.c_str()) != 0) return 16;
+        std::ofstream(base / "blocker") << "not a folder";
+        error.clear();
+        if (wsm::runtime::ensure_runtime_directory(dangling / "cache/tmp", error) || error.empty()) return 17;
+        if (!RemoveDirectoryW((dangling / "cache/tmp").c_str())) return 18;
+    }
     // Exercise a genuinely different volume, rather than only two folders on the same drive.
     for (auto drive : {"D:\\", "E:\\"}) {
         std::error_code ec;

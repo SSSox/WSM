@@ -10,6 +10,7 @@
 #include "wsm/window_focus.hpp"
 #include "wsm/ssh_port.hpp"
 #include "wsm/host_probe.hpp"
+#include "wsm/runtime_storage.hpp"
 
 #include <winsock2.h>
 #include <ws2tcpip.h>
@@ -22,6 +23,7 @@
 #include <cstdio>
 #include <cstring>
 #include <fstream>
+#include <iostream>
 #include <sstream>
 #include <filesystem>
 #include <algorithm>
@@ -658,7 +660,8 @@ void WindowStreamer::prewarm_apps() {
 
 void WindowStreamer::start() {
     if (running_.exchange(true)) return;
-    std::filesystem::create_directories(root_ + "\\cache\\tmp");
+    // A dangling storage junction must not take the daemon down at start (#148).
+    if (std::string error; !ensure_runtime_directory(root_ + "\\cache\\tmp", error)) std::cerr << "[wsmd] " << error << "\n";
     watch_thread_ = std::thread(&WindowStreamer::watch_loop, this);
     capture_thread_ = std::thread(&WindowStreamer::capture_loop, this);
     menubar_thread_ = std::thread(&WindowStreamer::menubar_loop, this);
