@@ -108,7 +108,7 @@ bool reconcile_runtime_password_with_runner(const std::string& root, std::string
     // Exit 0: macOS accepts the pending password (the change went through); 1: it doesn't.
     const std::string script =
         "# wsm-reconcile\nset -u\npw=$(printf %s '" + guest_command_base64(proposed) + "' | /usr/bin/base64 -D)\n"
-        "/usr/bin/dscl . -authonly wsm \"$pw\" >/dev/null 2>&1 && exit 0\nexit 1\n";
+        "/usr/bin/dscl . -authonly wsm \"$pw\" </dev/null >/dev/null 2>&1 && exit 0\nexit 1\n";
     const int rc = runner(root, script);
     std::error_code ec;
     if (rc == 0) {
@@ -132,9 +132,10 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
     if (!runtime_reachable(root, runner)) { error = "The macOS runtime is not responding. Start it, then try again."; return false; }
     // Finish an earlier interrupted change first, instead of refusing every change forever.
     if (!reconcile_runtime_password_with_runner(root, error, runner)) return false;
-    // The saved password is only needed to keep the login keychain in step. The account itself
-    // is reset with WSM's passwordless sudo, so a saved password that no longer matches macOS
-    // (the "shown password doesn't work" reports) can always be replaced.
+    // macOS refuses a root reset of an account that holds a SecureToken (every account made in
+    // Setup Assistant): dscl fails with eDSAuthFailed after asking for the old password on stdin,
+    // which here is the rest of this script (#198). So the change goes through the saved password
+    // when macOS accepts it; WSM's passwordless sudo reset remains only for accounts without one.
     std::string old, ignored;
     if (!read_runtime_password(root, old, ignored)) old.clear();
     const std::string pending = path_for(root, "password.pending");
@@ -150,16 +151,19 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
         "set -u\nold=$(printf %s '" + guest_command_base64(old) + "' | /usr/bin/base64 -D)\n"
         "new=$(printf %s '" + guest_command_base64(password) + "' | /usr/bin/base64 -D)\n"
         "sudo -n /usr/bin/true >/dev/null 2>&1 || exit 12\n"
-        "old_ok=0; [ -n \"$old\" ] && /usr/bin/dscl . -authonly wsm \"$old\" >/dev/null 2>&1 && old_ok=1\n"
+        "old_ok=0; [ -n \"$old\" ] && /usr/bin/dscl . -authonly wsm \"$old\" </dev/null >/dev/null 2>&1 && old_ok=1\n"
         "tmp=$(/usr/bin/mktemp /tmp/wsm-password.XXXXXX) || exit 13\n"
         "dest=/private/etc/.wsm-kcpassword-$$\n"
         "trap 'rm -f \"$tmp\"; sudo -n rm -f \"$dest\"' EXIT\n"
         "printf %s '" + guest_command_base64(kc_password(password)) + "' | /usr/bin/base64 -D > \"$tmp\" || exit 13\n"
         "sudo -n /bin/cp \"$tmp\" \"$dest\" && sudo -n /bin/chmod 600 \"$dest\" && "
         "sudo -n /usr/sbin/chown root:wheel \"$dest\" || exit 13\n"
-        "sudo -n /usr/bin/dscl . -passwd /Users/wsm \"$new\" || exit 15\n"
+        // A failed dscl that still applied the new password exits 15: pending stays for reconcile.
+        "refused() { /usr/bin/dscl . -authonly wsm \"$new\" </dev/null >/dev/null 2>&1 && exit 15; exit \"$1\"; }\n"
+        "if [ \"$old_ok\" = 1 ]; then /usr/bin/dscl . -passwd /Users/wsm \"$old\" \"$new\" </dev/null >/dev/null 2>&1 || refused 16\n"
+        "else sudo -n /usr/bin/dscl . -passwd /Users/wsm \"$new\" </dev/null >/dev/null 2>&1 || refused 17; fi\n"
         "if ! sudo -n /bin/mv -f \"$dest\" /private/etc/kcpassword; then\n"
-        "  [ \"$old_ok\" = 1 ] && sudo -n /usr/bin/dscl . -passwd /Users/wsm \"$old\" && exit 14\n"
+        "  [ \"$old_ok\" = 1 ] && /usr/bin/dscl . -passwd /Users/wsm \"$new\" \"$old\" </dev/null >/dev/null 2>&1 && exit 14\n"
         "  exit 15\nfi\n"
         // Keep the login keychain unlockable with the new password (no prompt for the old one).
         "if [ \"$old_ok\" = 1 ]; then /usr/bin/security set-keychain-password -o \"$old\" -p \"$new\" "
@@ -167,10 +171,14 @@ bool change_runtime_password_with_runner(const std::string& root, const std::str
         "exit 0\n";
     const int rc = runner(root, script);
     if (rc != 0) {
-        if (rc >= 11 && rc <= 14) {
+        // 11-14, 16, 17: macOS still has the old password, so the pending one is dropped.
+        if ((rc >= 11 && rc <= 14) || rc == 16 || rc == 17) {
             std::error_code ec; std::filesystem::remove(pending, ec);
-            error = rc == 12 ? "The runtime account can't make changes right now. Restart the runtime and try again."
-                             : "The password could not be changed. Start the runtime and try again.";
+            if (rc == 12) error = "The runtime account can't make changes right now. Restart the runtime and try again.";
+            else if (rc == 16) error = "macOS didn't accept the new password. Try a different one.";
+            else if (rc == 17) error = "macOS only allows this change with the current password, and the password WSM saved "
+                                       "no longer matches it. Change the password in macOS System Settings > Users & Groups.";
+            else error = "The password could not be changed. Start the runtime and try again.";
         } else {
             error = "The connection to the runtime was interrupted. WSM will check which password macOS accepted the next time you open or change it.";
         }

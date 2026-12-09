@@ -473,6 +473,20 @@ int main() {
     CHECK(read_runtime_password(root.string(), value, error) && value == "original123");
     // A saved password that macOS no longer accepts must not block a change (sudo resets it).
     CHECK(captured_script.find("authonly wsm \"$old\" >/dev/null 2>&1 || exit") == std::string::npos);
+    // #198: a SecureToken account rejects a root reset, so the change goes through the old
+    // password, and no dscl may read the rest of the script from stdin.
+    CHECK(captured_script.find("dscl . -passwd /Users/wsm \"$old\" \"$new\" </dev/null") != std::string::npos);
+    for (size_t at = captured_script.find("dscl ."); at != std::string::npos; at = captured_script.find("dscl .", at + 1)) {
+        const size_t end = captured_script.find('\n', at);
+        CHECK(captured_script.substr(at, end - at).find("</dev/null") != std::string::npos);
+    }
+    // macOS refusing the change is not a lost connection, and leaves nothing pending.
+    for (int refused : {16, 17}) {
+        guest_result = refused; error.clear();
+        CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
+        CHECK(!fs::exists(pending_file));
+        CHECK(!error.empty() && error.find("interrupted") == std::string::npos);
+    }
     guest_result = 255; error.clear();
     CHECK(!change_runtime_password_with_runner(root.string(), "new password 123", error, fake_guest));
     CHECK(fs::exists(pending_file));
